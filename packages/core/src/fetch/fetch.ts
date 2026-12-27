@@ -10,7 +10,12 @@ import {
 	ScramjetFetchRequest,
 	ScramjetFetchResponse,
 } from ".";
-import { rewriteUrl, unrewriteBlob, unrewriteUrl } from "@rewriters/url";
+import {
+	rewriteUrl,
+	splitFragment,
+	unrewriteBlob,
+	unrewriteUrl,
+} from "@rewriters/url";
 import {
 	QP,
 	type QueryParamKey,
@@ -190,6 +195,14 @@ export async function doHandleFetch(
 		if (initiatorOriginUrl)
 			location.searchParams.set(QP.initiatorOrigin, initiatorOriginUrl.origin);
 		if (parsed.isModule) location.searchParams.set(QP.isModule, "module");
+		// and a worker's script still the worker's, not a module it imports
+		if (
+			(parsed.destination === "worker" ||
+				parsed.destination === "sharedworker") &&
+			!parsed.isWorkerImport
+		) {
+			location.searchParams.set(QP.destination, parsed.destination);
+		}
 		// a frame is still a frame after its redirect
 		if (parsed.isIframe) location.searchParams.set(QP.isIframe, "1");
 
@@ -288,9 +301,7 @@ async function handleBlobOrDataUrlFetch(
 	request: ScramjetFetchRequest,
 	parsed: ScramjetFetchParsed
 ): Promise<ScramjetFetchResponse> {
-	let dataUrl = request.rawUrl.pathname.substring(
-		handler.context.prefix.pathname.length
-	);
+	let [dataUrl] = splitFragment(unrewriteUrl(request.rawUrl, handler.context));
 	let response: BareResponse;
 
 	if (dataUrl.startsWith("blob:")) {

@@ -5,7 +5,7 @@ import {
 	_URL,
 	Error,
 } from "@/shared/snapshot";
-import { unrewriteUrl, URLMeta } from "@rewriters/url";
+import { proxySearchParams, unrewriteUrl, URLMeta } from "@rewriters/url";
 import {
 	ScramjetFetchHandler,
 	ScramjetFetchParsed,
@@ -133,16 +133,17 @@ export function parseRequest(
 	request: ScramjetFetchRequest,
 	handler: ScramjetFetchHandler
 ): ScramjetFetchParsed {
-	const strippedUrl = new _URL(request.rawUrl.href);
-	const { params, extras } = parseQueryParams(request.rawUrl.searchParams);
-	strippedUrl.search = "";
+	const { params, extras } = parseQueryParams(
+		proxySearchParams(request.rawUrl, handler.context)
+	);
 
 	const hadExtraParams = extras.length > 0;
 
-	if (!_URL.canParse(unrewriteUrl(strippedUrl, handler.context))) {
-		throw new Error(`unable to parse rewritten url: ${strippedUrl.href}`);
+	const target = unrewriteUrl(request.rawUrl, handler.context);
+	if (!_URL.canParse(target)) {
+		throw new Error(`unable to parse rewritten url: ${request.rawUrl.href}`);
 	}
-	const url = new _URL(unrewriteUrl(strippedUrl, handler.context));
+	const url = new _URL(target);
 
 	if (url.origin === new _URL(request.rawUrl).origin) {
 		// uh oh!
@@ -184,6 +185,16 @@ export function parseRequest(
 		(params.destination as RequestDestination | undefined) ||
 		request.rawDestination;
 
+	const isModule =
+		params.isModule === "module" || isUnmarkedModule(request, params);
+	// the browser gives what a module worker imports the worker's own
+	// destination. Only the worker's script has it stamped on as well, by the
+	// constructor
+	const isWorkerImport =
+		isModule &&
+		!params.destination &&
+		(destination === "worker" || destination === "sharedworker");
+
 	const meta: URLMeta = {
 		origin: url,
 		base: url,
@@ -198,7 +209,7 @@ export function parseRequest(
 		initiatorOrigin: subresourceInitiator(
 			request,
 			params,
-			destination,
+			isWorkerImport ? "script" : destination,
 			handler
 		),
 	};
@@ -206,7 +217,8 @@ export function parseRequest(
 	const parsed: ScramjetFetchParsed = {
 		meta,
 		url,
-		isModule: params.isModule === "module" || isUnmarkedModule(request, params),
+		isModule,
+		isWorkerImport,
 		referrerSourceUrl,
 		initialReferrerPolicy: params.referrerPolicy,
 		hadExtraParams,
